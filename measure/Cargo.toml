@@ -1,0 +1,8 @@
+[package]
+name = "hard-signer-measure"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }

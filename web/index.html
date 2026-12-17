@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Hardware signer</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; line-height: 1.45; }
+    button { font: inherit; padding: 0.4rem 0.8rem; margin-right: 0.5rem; }
+    pre { white-space: pre-wrap; background: #f4f4f4; padding: 0.8rem; }
+    p.note { color: #333; }
+  </style>
+</head>
+<body>
+  <h1>Hardware signer</h1>
+  <p class="note">Use the security key when the browser asks. A phone or iCloud passkey is rejected.</p>
+  <p>
+    <button id="enroll">Create the account</button>
+    <button id="pay" disabled>Send 1 XLM</button>
+  </p>
+  <pre id="log">Waiting.</pre>
+  <script>
+    const logEl = document.querySelector("#log");
+    const lines = [];
+    function log(line) {
+      lines.push(line);
+      logEl.textContent = lines.join("\n");
+    }
+    function b64(bytes) {
+      let s = "";
+      bytes = new Uint8Array(bytes);
+      for (const b of bytes) s += String.fromCharCode(b);
+      return btoa(s);
+    }
+    async function post(path, body) {
+      const response = await fetch(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const text = await response.text();
+      if (!response.ok) throw new Error(text);
+      return JSON.parse(text);
+    }
+    document.querySelector("#enroll").onclick = async () => {
+      try {
+        const challenge = crypto.getRandomValues(new Uint8Array(32));
+        const credential = await navigator.credentials.create({
+          publicKey: {
+            challenge,
+            rp: { name: "Hardware signer", id: "localhost" },
+            user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "treasurer", displayName: "Treasurer" },
+            pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+            authenticatorSelection: {
+              authenticatorAttachment: "cross-platform",
+              residentKey: "discouraged",
+              userVerification: "preferred",
+            },
+            attestation: "direct",
+            timeout: 60000,
+          },
+        });
+        const result = await post("/enroll", {
+          clientDataJSON: b64(credential.response.clientDataJSON),
+          attestationObject: b64(credential.response.attestationObject),
+        });
+        log("Account " + result.contractId);
+        log("Funded from " + result.deployer);
+        sessionStorage.setItem("credentialId", b64(credential.rawId));
+        document.querySelector("#pay").disabled = false;
+      } catch (error) {
+        log(String(error));
+      }
+    };
+    document.querySelector("#pay").onclick = async () => {
+      try {
+        const state = await (await fetch("/state")).json();
+        const payload = await payPayload(state.nonce, state.amount, state.contractId, state.token, state.to);
+        const rawId = Uint8Array.from(atob(sessionStorage.getItem("credentialId")), (c) => c.charCodeAt(0));
+        const credential = await navigator.credentials.get({
+          publicKey: {
+            challenge: payload,
+            rpId: "localhost",
+            allowCredentials: [{ type: "public-key", id: rawId }],
+            userVerification: "preferred",
+            timeout: 60000,
+          },
+        });
+        const result = await post("/pay", {
+          authenticatorData: b64(credential.response.authenticatorData),
+          clientDataJSON: b64(credential.response.clientDataJSON),
+          signature: b64(credential.response.signature),
+        });
+        log("Payment " + result.hash);
+      } catch (error) {
+        log(String(error));
+      }
+    };
+    function payPayload(nonce, amount, payer, token, to) {
+      const enc = new TextEncoder();
+      const payerBytes = enc.encode(payer);
+      const tokenBytes = enc.encode(token);
+      const toBytes = enc.encode(to);
+      const out = new Uint8Array(3 + 8 + 16 + payerBytes.length + tokenBytes.length + toBytes.length);
+      out.set(enc.encode("pay"), 0);
+      writeBe(out, 3, 8, BigInt(nonce));
+      writeBe(out, 11, 16, BigInt(amount));
+      let offset = 27;
+      out.set(payerBytes, offset);
+      offset += payerBytes.length;
+      out.set(tokenBytes, offset);
+      offset += tokenBytes.length;
+      out.set(toBytes, offset);
+      return crypto.subtle.digest("SHA-256", out);
+    }
+    function writeBe(out, offset, width, value) {
+      for (let i = width - 1; i >= 0; i--) {
+        out[offset + i] = Number(value & 0xffn);
+        value >>= 8n;
+      }
+    }
+  </script>
+</body>
+</html>

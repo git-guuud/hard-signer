@@ -1,0 +1,5 @@
+target/
+.stellar/
+node_modules/
+testnet.txt
+test_snapshots/
