@@ -21,6 +21,8 @@ A YubiKey 4 or Neo that returns the old `fido-u2f` attestation format is rejecte
 
 ## How to run
 
+Install Rust, the `wasm32v1-none` target (`rustup target add wasm32v1-none`), and Stellar CLI 30.0.1. No environment variables are required.
+
 ```bash
 ./scripts/test.sh
 ```
